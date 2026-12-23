@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import ConnectApiModal from './components/ConnectApiModal.jsx';
 import DagViewer from './components/DagViewer.jsx';
 import JobInspectorDrawer from './components/JobInspectorDrawer.jsx';
 import SubmitWorkflowDrawer from './components/SubmitWorkflowDrawer.jsx';
 import StatusDistributionBar from './components/ThroughputChart.jsx';
 import { createInitialSandboxState } from './data/sandbox.js';
+import { tickSandboxState } from './data/simulator.js';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
-const SHOULD_AUTO_PROBE_API = Boolean(API_BASE) || import.meta.env.DEV;
-const apiUrl = (path) => `${API_BASE}${path}`;
+const ENV_API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const STORAGE_KEY_API = 'flowforge.apiBaseUrl';
+const getStoredApiBase = () => {
+  try {
+    return (window.localStorage.getItem(STORAGE_KEY_API) || '').replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+};
 
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview' },
@@ -79,7 +87,8 @@ function countByStatus(jobs) {
 
 export default function App() {
   const [activeView, setActiveView] = useState('overview');
-  const [mode, setMode] = useState('checking'); // 'live' | 'sandbox' | 'checking'
+  const [apiBaseUrl, setApiBaseUrl] = useState(() => getStoredApiBase() || ENV_API_BASE);
+  const [mode, setMode] = useState(() => (getStoredApiBase() || ENV_API_BASE || import.meta.env.DEV ? 'checking' : 'sandbox'));
   const [sandbox, setSandbox] = useState(() => createInitialSandboxState());
 
   const [overview, setOverview] = useState(null);
@@ -93,26 +102,37 @@ export default function App() {
   const [selectedWorkflowDetail, setSelectedWorkflowDetail] = useState(null);
   const [inspectedJobDetail, setInspectedJobDetail] = useState(null);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [showConnectModal, setShowConnectModal] = useState(false);
 
   const [jobStatusFilter, setJobStatusFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [toast, setToast] = useState('');
+
+  const apiUrl = useCallback((path, overrideBase) => {
+    const base = (overrideBase !== undefined ? overrideBase : apiBaseUrl).replace(/\/+$/, '');
+    return `${base}${path}`;
+  }, [apiBaseUrl]);
 
   const showToast = useCallback((msg) => {
     setToast(msg);
     setTimeout(() => setToast(''), 3200);
   }, []);
 
-  const fetchLive = useCallback(async () => {
+  const fetchLive = useCallback(async (overrideBase) => {
+    const targetBase = overrideBase !== undefined ? overrideBase : apiBaseUrl;
+    if (!targetBase && !import.meta.env.DEV) {
+      setMode('sandbox');
+      return false;
+    }
     try {
-      const ovRes = await fetch(apiUrl('/api/v1/cluster/overview'));
+      const ovRes = await fetch(apiUrl('/api/v1/cluster/overview', targetBase));
       if (!ovRes.ok) throw new Error(`HTTP ${ovRes.status}`);
       const ov = await ovRes.json();
       const [wfRes, jobsRes, dlqRes, evRes] = await Promise.all([
-        fetch(apiUrl('/api/v1/workflows?limit=60')),
-        fetch(apiUrl('/api/v1/jobs?limit=150')),
-        fetch(apiUrl('/api/v1/dlq?limit=100')),
-        fetch(apiUrl('/api/v1/events/recent')),
+        fetch(apiUrl('/api/v1/workflows?limit=60', targetBase)),
+        fetch(apiUrl('/api/v1/jobs?limit=150', targetBase)),
+        fetch(apiUrl('/api/v1/dlq?limit=100', targetBase)),
+        fetch(apiUrl('/api/v1/events/recent', targetBase)),
       ]);
       const [wfData, jobsData, dlqData, evData] = await Promise.all([
         wfRes.json(),
@@ -135,21 +155,44 @@ export default function App() {
       setMode('sandbox');
       return false;
     }
-  }, [selectedWorkflowId]);
+  }, [apiBaseUrl, apiUrl, selectedWorkflowId]);
+
+  const handleConnectApi = useCallback(async (url) => {
+    const ok = await fetchLive(url);
+    if (ok) {
+      setApiBaseUrl(url);
+      try {
+        window.localStorage.setItem(STORAGE_KEY_API, url);
+      } catch {
+        // Ignore storage restrictions.
+      }
+      showToast(`Connected to Control Plane (${url})`);
+    }
+    return ok;
+  }, [fetchLive, showToast]);
+
+  const handleUseSandbox = useCallback(() => {
+    setApiBaseUrl('');
+    setMode('sandbox');
+    try {
+      window.localStorage.removeItem(STORAGE_KEY_API);
+    } catch {
+      // Ignore storage restrictions.
+    }
+    showToast('Switched to Interactive Sandbox');
+  }, [showToast]);
 
   useEffect(() => {
-    if (!SHOULD_AUTO_PROBE_API && mode === 'checking') {
-      setMode('sandbox');
-      return undefined;
-    }
-    if (SHOULD_AUTO_PROBE_API && mode === 'checking') {
+    if (mode === 'checking') {
       fetchLive();
     }
     const timer = setInterval(() => {
       if (mode === 'live') {
         fetchLive();
+      } else if (mode === 'sandbox') {
+        setSandbox((prev) => tickSandboxState(prev));
       }
-    }, 4000);
+    }, mode === 'live' ? 4000 : 2500);
     return () => clearInterval(timer);
   }, [fetchLive, mode]);
 
@@ -171,7 +214,7 @@ export default function App() {
       'WorkerRegistered', 'WorkerSuspect', 'WorkerDraining', 'WorkerDead', 'DlqReplayed']
       .forEach((name) => es.addEventListener(name, onEvent));
     return () => es.close();
-  }, [mode]);
+  }, [mode, apiUrl]);
 
   const activeData = useMemo(() => {
     if (mode === 'live' && overview) {
@@ -452,10 +495,16 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="conn-indicator">
+          <button
+            type="button"
+            className="conn-indicator"
+            style={{ width: '100%', border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer' }}
+            onClick={() => setShowConnectModal(true)}
+            title="Configure live Control Plane URL"
+          >
             <span className={`conn-dot ${mode === 'live' ? 'live' : 'sandbox'}`} />
-            <span>{mode === 'live' ? 'Live Control Plane' : 'Simulation Sandbox'}</span>
-          </div>
+            <span>{mode === 'live' ? 'Live Control Plane' : 'Interactive Sandbox'}</span>
+          </button>
           <div style={{ padding: '0 4px', fontSize: '11px' }}>
             Kafka KRaft · PostgreSQL 16 · Redis 7
           </div>
@@ -468,7 +517,10 @@ export default function App() {
             <h1>{NAV_ITEMS.find((n) => n.id === activeView)?.label || 'Overview'}</h1>
           </div>
           <div className="topbar-actions">
-            <button type="button" className="btn" onClick={fetchLive}>
+            <button type="button" className="btn" onClick={() => setShowConnectModal(true)}>
+              {mode === 'live' ? 'Connected' : 'Connect API'}
+            </button>
+            <button type="button" className="btn" onClick={() => (mode === 'live' ? fetchLive() : setSandbox((prev) => tickSandboxState(prev)))}>
               Refresh
             </button>
             <button type="button" className="btn btn-primary" onClick={() => setShowSubmitModal(true)}>
@@ -476,23 +528,6 @@ export default function App() {
             </button>
           </div>
         </header>
-
-        {mode !== 'live' && (
-          <div className="mode-banner">
-            <span>
-              <strong>Simulation Sandbox active</strong> —{' '}
-              {API_BASE
-                ? <>Control Plane (<code className="mono">{API_BASE}</code>) is not reachable.</>
-                : import.meta.env.DEV
-                  ? <>Control Plane (<code className="mono">:8080</code>) is not reachable.</>
-                  : <>No <code className="mono">VITE_API_BASE_URL</code> configured for this static deployment.</>}{' '}
-              Showing interactive ontology-accurate cluster state.
-            </span>
-            <button type="button" className="btn btn-sm" onClick={fetchLive}>
-              Retry Live API
-            </button>
-          </div>
-        )}
 
         <main className="content">
           {activeView === 'overview' && (
@@ -862,6 +897,17 @@ export default function App() {
         <SubmitWorkflowDrawer
           onClose={() => setShowSubmitModal(false)}
           onSubmit={handleSubmitWorkflow}
+        />
+      )}
+
+      {showConnectModal && (
+        <ConnectApiModal
+          currentUrl={apiBaseUrl}
+          defaultEnvUrl={ENV_API_BASE}
+          mode={mode}
+          onClose={() => setShowConnectModal(false)}
+          onConnect={handleConnectApi}
+          onUseSandbox={handleUseSandbox}
         />
       )}
 
