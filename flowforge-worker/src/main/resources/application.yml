@@ -1,0 +1,53 @@
+server:
+  port: ${FLOWFORGE_WORKER_PORT:8081}
+
+spring:
+  application:
+    name: flowforge-worker
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: ${FLOWFORGE_WORKER_GROUP:flowforge-workers}
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      max-poll-records: 8
+    listener:
+      ack-mode: manual_immediate
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: flowforge-worker
+
+flowforge:
+  worker:
+    worker-id: ${FLOWFORGE_WORKER_ID:worker-node-01}
+    hostname: ${FLOWFORGE_WORKER_HOST:localhost}
+    port: ${FLOWFORGE_WORKER_PORT:8081}
+    control-plane-url: ${FLOWFORGE_CONTROL_PLANE_URL:http://localhost:8080}
+    max-concurrency: ${FLOWFORGE_WORKER_MAX_CONCURRENCY:8}
+    heartbeat-interval-ms: 5000
+    lease-renew-interval-ms: 10000
+    drain-timeout-ms: 20000
+    kafka-enabled: ${FLOWFORGE_WORKER_KAFKA_ENABLED:true}
+    supported-job-types:
+      - compute.digest
+      - http.webhook
+      - notify.email
+      - chaos.flaky
+      - chaos.poison
+    queue-affinities:
+      - default
+      - critical-payments
+      - media-pipeline
+      - analytics-batch
