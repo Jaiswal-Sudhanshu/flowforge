@@ -47,3 +47,17 @@ Jobs with `jobType: "chaos.poison"` fail with `FailureClass.TERMINAL` and quaran
 | Prometheus | `http://localhost:9090` |
 | Grafana (`admin` / `admin_dev_password`) | `http://localhost:3000` |
 | Operational Console UI | `http://localhost:5173` |
+
+## 4. Deploying `flowforge-ui` to Cloudflare Pages
+1. **Option A — Automated via GitHub Actions (`.github/workflows/deploy-cloudflare-pages.yml`)**
+   - Add GitHub repository secrets: `CLOUDFLARE_API_TOKEN` (Pages Edit permission) and `CLOUDFLARE_ACCOUNT_ID`.
+   - Optionally add repository variable `VITE_API_BASE_URL` pointing to your hosted Control Plane URL (and add your `*.pages.dev` domain to `flowforge.cors-allowed-origins`).
+   - Push to `main` (or trigger the workflow manually via `workflow_dispatch`).
+2. **Option B — Direct CLI (`wrangler`)**
+   ```bash
+   cd flowforge-ui
+   npm run build
+   npx wrangler pages deploy dist --project-name=flowforge-ui --branch=main
+   ```
+3. Without `VITE_API_BASE_URL` set, the deployed static UI runs cleanly in **Simulation Sandbox** mode with zero console 404 errors.
+

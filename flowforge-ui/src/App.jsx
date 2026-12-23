@@ -5,6 +5,10 @@ import SubmitWorkflowDrawer from './components/SubmitWorkflowDrawer.jsx';
 import StatusDistributionBar from './components/ThroughputChart.jsx';
 import { createInitialSandboxState } from './data/sandbox.js';
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const SHOULD_AUTO_PROBE_API = Boolean(API_BASE) || import.meta.env.DEV;
+const apiUrl = (path) => `${API_BASE}${path}`;
+
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview' },
   { id: 'workflows', label: 'Workflows & DAG' },
@@ -101,14 +105,14 @@ export default function App() {
 
   const fetchLive = useCallback(async () => {
     try {
-      const ovRes = await fetch('/api/v1/cluster/overview');
+      const ovRes = await fetch(apiUrl('/api/v1/cluster/overview'));
       if (!ovRes.ok) throw new Error(`HTTP ${ovRes.status}`);
       const ov = await ovRes.json();
       const [wfRes, jobsRes, dlqRes, evRes] = await Promise.all([
-        fetch('/api/v1/workflows?limit=60'),
-        fetch('/api/v1/jobs?limit=150'),
-        fetch('/api/v1/dlq?limit=100'),
-        fetch('/api/v1/events/recent'),
+        fetch(apiUrl('/api/v1/workflows?limit=60')),
+        fetch(apiUrl('/api/v1/jobs?limit=150')),
+        fetch(apiUrl('/api/v1/dlq?limit=100')),
+        fetch(apiUrl('/api/v1/events/recent')),
       ]);
       const [wfData, jobsData, dlqData, evData] = await Promise.all([
         wfRes.json(),
@@ -128,13 +132,19 @@ export default function App() {
       }
       return true;
     } catch {
-      setMode((prev) => (prev === 'live' ? 'sandbox' : 'sandbox'));
+      setMode('sandbox');
       return false;
     }
   }, [selectedWorkflowId]);
 
   useEffect(() => {
-    fetchLive();
+    if (!SHOULD_AUTO_PROBE_API && mode === 'checking') {
+      setMode('sandbox');
+      return undefined;
+    }
+    if (SHOULD_AUTO_PROBE_API && mode === 'checking') {
+      fetchLive();
+    }
     const timer = setInterval(() => {
       if (mode === 'live') {
         fetchLive();
@@ -145,7 +155,7 @@ export default function App() {
 
   useEffect(() => {
     if (mode !== 'live') return undefined;
-    const es = new EventSource('/api/v1/events/stream');
+    const es = new EventSource(apiUrl('/api/v1/events/stream'));
     const onEvent = (ev) => {
       try {
         const parsed = JSON.parse(ev.data);
@@ -203,7 +213,7 @@ export default function App() {
   useEffect(() => {
     if (!currentWorkflowId) return;
     if (mode === 'live') {
-      fetch(`/api/v1/workflows/${currentWorkflowId}`)
+      fetch(apiUrl(`/api/v1/workflows/${currentWorkflowId}`))
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => data && setSelectedWorkflowDetail(data))
         .catch(() => {});
@@ -221,7 +231,7 @@ export default function App() {
 
   const inspectJob = async (job) => {
     if (mode === 'live') {
-      const res = await fetch(`/api/v1/jobs/${job.id}`);
+      const res = await fetch(apiUrl(`/api/v1/jobs/${job.id}`));
       if (res.ok) {
         setInspectedJobDetail(await res.json());
       }
@@ -245,7 +255,7 @@ export default function App() {
 
   const handleSubmitWorkflow = async (payload, idempotencyKey) => {
     if (mode === 'live') {
-      const res = await fetch('/api/v1/workflows', {
+      const res = await fetch(apiUrl('/api/v1/workflows'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -328,7 +338,7 @@ export default function App() {
 
   const handleDrainWorker = async (workerId) => {
     if (mode === 'live') {
-      await fetch(`/api/v1/workers/${workerId}/drain`, { method: 'POST' });
+      await fetch(apiUrl(`/api/v1/workers/${workerId}/drain`), { method: 'POST' });
       await fetchLive();
     } else {
       const nowIso = new Date().toISOString();
@@ -346,7 +356,7 @@ export default function App() {
 
   const handleReplayDlq = async (record) => {
     if (mode === 'live') {
-      await fetch(`/api/v1/dlq/${record.id}/replay`, {
+      await fetch(apiUrl(`/api/v1/dlq/${record.id}/replay`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor: 'operator-ui' }),
@@ -369,7 +379,7 @@ export default function App() {
 
   const handleCancelJob = async (jobId) => {
     if (mode === 'live') {
-      await fetch(`/api/v1/jobs/${jobId}/cancel?actor=operator-ui`, { method: 'POST' });
+      await fetch(apiUrl(`/api/v1/jobs/${jobId}/cancel?actor=operator-ui`), { method: 'POST' });
       await fetchLive();
     } else {
       const nowIso = new Date().toISOString();
@@ -470,7 +480,13 @@ export default function App() {
         {mode !== 'live' && (
           <div className="mode-banner">
             <span>
-              <strong>Simulation Sandbox active</strong> — Control Plane (<code className="mono">:8080</code>) is not reachable. Showing interactive ontology-accurate cluster state.
+              <strong>Simulation Sandbox active</strong> —{' '}
+              {API_BASE
+                ? <>Control Plane (<code className="mono">{API_BASE}</code>) is not reachable.</>
+                : import.meta.env.DEV
+                  ? <>Control Plane (<code className="mono">:8080</code>) is not reachable.</>
+                  : <>No <code className="mono">VITE_API_BASE_URL</code> configured for this static deployment.</>}{' '}
+              Showing interactive ontology-accurate cluster state.
             </span>
             <button type="button" className="btn btn-sm" onClick={fetchLive}>
               Retry Live API
