@@ -1,0 +1,71 @@
+server:
+  port: ${FLOWFORGE_CONTROL_PLANE_PORT:8080}
+
+spring:
+  application:
+    name: flowforge-control-plane
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/flowforge}
+    username: ${SPRING_DATASOURCE_USERNAME:flowforge}
+    password: ${SPRING_DATASOURCE_PASSWORD:flowforge_dev_password}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 4
+      connection-timeout: 5000
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  data:
+    redis:
+      host: ${SPRING_REDIS_HOST:localhost}
+      port: ${SPRING_REDIS_PORT:6379}
+      timeout: 2000ms
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      retries: 3
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: always
+  metrics:
+    tags:
+      application: flowforge-control-plane
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+
+flowforge:
+  lease-duration: 30s
+  worker-suspect-after: 15s
+  worker-dead-after: 35s
+  scheduler-interval-ms: 500
+  retry-promoter-interval-ms: 1000
+  outbox-relay-interval-ms: 250
+  reaper-interval-ms: 5000
+  reconcile-interval-ms: 30000
+  scheduler-batch-size: 32
+  cors-allowed-origins:
+    - http://localhost:5173
+    - http://localhost:4173
+    - http://127.0.0.1:5173
+
+logging:
+  pattern:
+    console: "%d{ISO8601} %-5level [%thread] %logger{36} corr=%X{correlationId:-none} - %msg%n"
