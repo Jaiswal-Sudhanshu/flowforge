@@ -1,5 +1,7 @@
 # FlowForge
 
+**Live Operational Console (Simulation Sandbox):** https://jaiswal-sudhanshu.github.io/flowforge/
+
 **Distributed Workflow Execution Platform** engineered with **Java 21**, **Spring Boot 3.4**, **Apache Kafka (KRaft)**, **PostgreSQL 16**, **Redis 7**, **Prometheus/Grafana**, and a **React + Vanilla CSS** operational console.
 
 ## Architecture Highlights
